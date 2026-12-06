@@ -78,6 +78,15 @@ fn test_streaming_html_parser_extracts_metadata_correctly() {
     assert_eq!(meta.site_name.as_deref(), Some("Rust Foundation"));
 }
 
+#[test]
+fn metadata_decodes_entities_in_text_and_image_urls() {
+    let html = r#"<meta property="og:title" content="shop (&#064;shop) &#x2022; photos"><meta property="og:image" content="https://cdn.example/image.jpg?a=1&amp;b=2"><link rel="icon" href="/icon.png?a=1&amp;b=2">"#;
+    let meta = MetadataExtractor::parse_html(html.as_bytes(), "https://example.com/").unwrap();
+    assert_eq!(meta.title.as_deref(), Some("shop (@shop) • photos"));
+    assert_eq!(meta.image_url.as_deref(), Some("https://cdn.example/image.jpg?a=1&b=2"));
+    assert_eq!(meta.favicon_url.as_deref(), Some("https://example.com/icon.png?a=1&b=2"));
+}
+
 #[tokio::test]
 async fn test_worker_dual_queue_and_fill_missing_logic() {
     let config = common::config();
@@ -127,7 +136,7 @@ async fn test_worker_dual_queue_and_fill_missing_logic() {
 
     // 3. Pre-seed Redis cache so worker doesn't need to make an external network request in test
     let hash_hex = hex::encode(&norm.url_hash);
-    let cache_key = format!("meta:cache:{}", hash_hex);
+    let cache_key = format!("meta:cache:v3:{}", hash_hex);
     let mock_meta = cabinet_api::worker::enrichment::ExtractedMetadata {
         title: Some("Remote Scraped Title".to_string()),
         description: Some("Remote Enriched Description".to_string()),

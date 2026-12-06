@@ -21,29 +21,20 @@ pub struct MetadataExtractor {
 
 type OembedTuple = (Option<String>, Option<String>, Option<String>, Option<String>);
 
+pub(super) fn is_instagram_post(target_url: &str) -> bool {
+    Url::parse(target_url).ok().is_some_and(|url| {
+        matches!(url.host_str(), Some("instagram.com" | "www.instagram.com"))
+            && ["/p/", "/reel/", "/reels/", "/tv/"].iter().any(|path| url.path().starts_with(path))
+    })
+}
+
 impl MetadataExtractor {
     pub fn new(http_client: SsrfSafeClient) -> Self {
         Self { http_client }
     }
 
     fn decode_html_entities(input: &str) -> String {
-        input
-            .replace("&amp;", "&")
-            .replace("&#38;", "&")
-            .replace("&quot;", "\"")
-            .replace("&#34;", "\"")
-            .replace("&apos;", "'")
-            .replace("&#39;", "'")
-            .replace("&#x27;", "'")
-            .replace("&#x2019;", "’")
-            .replace("&#8217;", "’")
-            .replace("&#8211;", "–")
-            .replace("&#8212;", "—")
-            .replace("&ndash;", "–")
-            .replace("&mdash;", "—")
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")
-            .replace("&nbsp;", " ")
+        html_escape::decode_html_entities(input).into_owned()
     }
 
     pub fn parse_html(html_bytes: &[u8], base_url_str: &str) -> Result<ExtractedMetadata, AppError> {
@@ -145,7 +136,7 @@ impl MetadataExtractor {
         let description = og_desc.borrow().clone().or_else(|| meta_desc.borrow().clone());
 
         let resolve_url = |val: Option<String>| -> Option<String> {
-            let s = val?;
+            let s = Self::decode_html_entities(&val?);
             if let Some(base) = &base_url {
                 base.join(&s).ok().map(|u| u.to_string())
             } else {
@@ -259,6 +250,11 @@ impl MetadataExtractor {
 
     /// Fetches URL safely with SSRF protection, crawler UAs, and headless browser fallback
     pub async fn fetch_and_extract(&self, target_url: &str) -> Result<ExtractedMetadata, AppError> {
+        let instagram_post = is_instagram_post(target_url);
+        let usable_title = |title: Option<&str>| {
+            !Self::is_challenge_title(title)
+                && !(instagram_post && title.is_some_and(|text| text.ends_with("Instagram photos and videos")))
+        };
         let oembed = self.fetch_oembed(target_url).await;
         const USER_AGENTS: [&str; 3] = [
             "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)",
@@ -305,7 +301,7 @@ impl MetadataExtractor {
 
             if let Ok(meta) = Self::parse_html(&buffer, target_url) {
                 let meta = self.apply_oembed_and_reddit_fallbacks(meta, target_url, oembed.clone());
-                if !Self::is_challenge_title(meta.title.as_deref()) && (meta.image_url.is_some() || ua == USER_AGENTS[2]) {
+                if usable_title(meta.title.as_deref()) && (meta.image_url.is_some() || (!instagram_post && ua == USER_AGENTS[2])) {
                     return Ok(meta);
                 }
             }
@@ -315,7 +311,7 @@ impl MetadataExtractor {
         let (html, final_url) = self.http_client.fetch_html_with_browser(target_url).await?;
         let meta = Self::parse_html(html.as_bytes(), &final_url)?;
         let meta = self.apply_oembed_and_reddit_fallbacks(meta, &final_url, oembed);
-        if Self::is_challenge_title(meta.title.as_deref()) {
+        if !usable_title(meta.title.as_deref()) || (instagram_post && meta.image_url.is_none()) {
             return Err(AppError::BadRequest("Website blocked metadata extraction".to_string()));
         }
         Ok(meta)

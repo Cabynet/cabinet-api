@@ -286,10 +286,13 @@ pub async fn get_public_share(
             Option<String>,
             Option<String>,
             DateTime<Utc>,
+            String,
+            bool,
+            bool,
         ),
     >(
         r#"
-        SELECT id, title, raw_url, normalized_domain, description, site_name, thumbnail_url, favicon_url, created_at
+        SELECT id, title, raw_url, normalized_domain, description, site_name, thumbnail_url, favicon_url, created_at, item_type, user_edited_title, user_edited_desc
         FROM bookmarks
         WHERE folder_id = $1
           AND user_id = $2
@@ -309,13 +312,13 @@ pub async fn get_public_share(
         .into_iter()
         .map(|r| PublicBookmarkItem {
             id: r.0,
-            title: r.1,
+            title: if r.9 == "LINK" && !r.10 { html_escape::decode_html_entities(&r.1).into_owned() } else { r.1 },
             raw_url: r.2,
             normalized_domain: r.3,
-            description: r.4,
+            description: if r.9 == "LINK" && !r.11 { r.4.map(|text| html_escape::decode_html_entities(&text).into_owned()) } else { r.4 },
             site_name: r.5,
-            thumbnail_url: r.6,
-            favicon_url: r.7,
+            thumbnail_url: if r.9 == "LINK" { r.6.map(|url| url.replace("&amp;", "&")) } else { r.6 },
+            favicon_url: if r.9 == "LINK" { r.7.map(|url| url.replace("&amp;", "&")) } else { r.7 },
             created_at: r.8,
         })
         .collect();

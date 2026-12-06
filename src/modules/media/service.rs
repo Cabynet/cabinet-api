@@ -5,6 +5,8 @@ use crate::errors::AppError;
 use crate::infra::r2::R2Service;
 use super::dto::{ConfirmUploadResponse, PresignUploadRequest, PresignUploadResponse};
 
+pub(crate) const MAX_UPLOAD_BYTES: usize = 50 * 1024 * 1024;
+
 /// Permanently deletes the user's trashed bookmarks (all, or only `only`), releases the quota of
 /// uploaded files that nothing else references, and returns their object keys. Call
 /// `delete_objects` with them after the transaction commits.
@@ -84,8 +86,7 @@ impl MediaService {
         user_id: Uuid,
         req: PresignUploadRequest,
     ) -> Result<PresignUploadResponse, AppError> {
-        let max_file_size = 50 * 1024 * 1024; // 50 MB
-        if req.size_bytes <= 0 || req.size_bytes > max_file_size {
+        if req.size_bytes <= 0 || req.size_bytes > MAX_UPLOAD_BYTES as i64 {
             return Err(AppError::BadRequest(
                 "File size must be between 1 byte and 50 MB".to_string(),
             ));
@@ -173,9 +174,8 @@ impl MediaService {
         mime_type: String,
         bytes: Vec<u8>,
     ) -> Result<ConfirmUploadResponse, AppError> {
-        let max_file_size = 50 * 1024 * 1024; // 50 MB
         let size_bytes = bytes.len() as i64;
-        if size_bytes <= 0 || size_bytes > max_file_size {
+        if size_bytes <= 0 || size_bytes > MAX_UPLOAD_BYTES as i64 {
             return Err(AppError::BadRequest(
                 "File size must be between 1 byte and 50 MB".to_string(),
             ));

@@ -15,6 +15,46 @@ use crate::infra::http_client::SsrfSafeClient;
 use crate::modules::tags::service::slugify;
 use crate::worker::queue::{EnrichmentJob, QUEUE_INTERACTIVE};
 
+fn normalize_saved_metadata(mut value: Value) -> Value {
+    if value["item_type"].as_str() != Some("LINK") {
+        return value;
+    }
+
+    for (field, edited) in [("title", "user_edited_title"), ("description", "user_edited_desc")] {
+        if value[edited].as_bool() == Some(false) {
+            if let Some(text) = value[field].as_str() {
+                value[field] = Value::String(html_escape::decode_html_entities(text).into_owned());
+            }
+        }
+    }
+    for field in ["thumbnail_url", "favicon_url"] {
+        if let Some(url) = value[field].as_str().filter(|url| url.contains("&amp;")) {
+            value[field] = Value::String(url.replace("&amp;", "&"));
+        }
+    }
+    value
+}
+
+#[cfg(test)]
+mod saved_metadata_tests {
+    use super::normalize_saved_metadata;
+    use serde_json::json;
+
+    #[test]
+    fn decodes_extracted_metadata_without_changing_user_edits() {
+        let item = normalize_saved_metadata(json!({
+            "item_type": "LINK", "title": "shop (&#064;shop) &#x2022; photos",
+            "user_edited_title": false, "description": "User &amp; text", "user_edited_desc": true,
+            "thumbnail_url": "https://example.com/image?a=1&amp;b=2"
+        }));
+        assert_eq!(item["title"], "shop (@shop) • photos");
+        assert_eq!(item["description"], "User &amp; text");
+        assert_eq!(item["thumbnail_url"], "https://example.com/image?a=1&b=2");
+        let note = json!({"item_type": "NOTE", "title": "&#064;literal"});
+        assert_eq!(normalize_saved_metadata(note.clone()), note);
+    }
+}
+
 #[derive(Clone)]
 pub struct BookmarksService {
     pub pool: PgPool,
@@ -541,7 +581,7 @@ impl BookmarksService {
 
         let items = rows
             .into_iter()
-            .map(|r| serde_json::from_value(crate::infra::camel::camelize(r.0)).map_err(|e| AppError::Internal(e.into())))
+            .map(|r| serde_json::from_value(crate::infra::camel::camelize(normalize_saved_metadata(r.0))).map_err(|e| AppError::Internal(e.into())))
             .collect::<Result<Vec<_>, _>>()?;
 
         Ok(BookmarkListResponse {
@@ -582,7 +622,7 @@ impl BookmarksService {
         .fetch_optional(&self.pool)
         .await?;
 
-        serde_json::from_value(crate::infra::camel::camelize(value.ok_or_else(|| AppError::NotFound("Bookmark not found".into()))?))
+        serde_json::from_value(crate::infra::camel::camelize(normalize_saved_metadata(value.ok_or_else(|| AppError::NotFound("Bookmark not found".into()))?)))
             .map_err(|e| AppError::Internal(e.into()))
     }
 
@@ -777,7 +817,7 @@ impl BookmarksService {
         .await?;
 
         rows.into_iter()
-            .map(|v| serde_json::from_value(crate::infra::camel::camelize(v)).map_err(|e| AppError::Internal(e.into())))
+            .map(|v| serde_json::from_value(crate::infra::camel::camelize(normalize_saved_metadata(v))).map_err(|e| AppError::Internal(e.into())))
             .collect()
     }
 
@@ -815,7 +855,7 @@ impl BookmarksService {
         let mut groups = std::collections::HashMap::new();
         for (value, hash) in rows {
             let item: BookmarkListItem =
-                serde_json::from_value(crate::infra::camel::camelize(value)).map_err(|e| AppError::Internal(e.into()))?;
+                serde_json::from_value(crate::infra::camel::camelize(normalize_saved_metadata(value))).map_err(|e| AppError::Internal(e.into()))?;
             let g = groups.entry(hash).or_insert_with(|| DuplicateGroupDto {
                 url: item.raw_url.clone().unwrap_or_default(),
                 domain: item.normalized_domain.clone(),

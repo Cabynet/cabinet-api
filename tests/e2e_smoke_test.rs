@@ -187,7 +187,7 @@ async fn test_complete_e2e_lifecycle_smoke_test() {
     let norm = cabinet_api::modules::bookmarks::normalizer::normalize_url(bookmark.raw_url.as_deref().unwrap()).unwrap();
     let mut cache = redis.clone();
     let metadata = serde_json::json!({"title":"Cached title","description":"Cached description","image_url":"https://example.com/cover.webp","favicon_url":null,"site_name":"Example"});
-    let _: () = cache.set_ex(format!("meta:cache:{}",hex::encode(&norm.url_hash)),metadata.to_string(),300).await.unwrap();
+    let _: () = cache.set_ex(format!("meta:cache:v3:{}",hex::encode(&norm.url_hash)),metadata.to_string(),300).await.unwrap();
     let job = EnrichmentJob {
         bookmark_id: bookmark.id,
         user_id: session.user.id,

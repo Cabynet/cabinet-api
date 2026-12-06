@@ -8,7 +8,7 @@ use tokio::sync::Notify;
 use tracing::{error, info};
 use uuid::Uuid;
 
-use super::enrichment::{ExtractedMetadata, MetadataExtractor};
+use super::enrichment::{is_instagram_post, ExtractedMetadata, MetadataExtractor};
 use crate::infra::http_client::SsrfSafeClient;
 
 static WAKE: OnceLock<Notify> = OnceLock::new();
@@ -79,7 +79,7 @@ impl WorkerProcessor {
             }
         };
 
-        let key = format!("meta:cache:{}", hex::encode(&job.url_hash));
+        let key = format!("meta:cache:v3:{}", hex::encode(&job.url_hash));
         let cached: Option<String> = if let Some(redis) = &mut self.redis {
             redis.get(&key).await.ok()
         } else {
@@ -103,7 +103,14 @@ impl WorkerProcessor {
                     UPDATE bookmarks
                     SET title = CASE WHEN user_edited_title THEN title ELSE coalesce($4, title) END,
                         description = CASE WHEN user_edited_desc THEN description ELSE coalesce($5, description) END,
-                        thumbnail_url = coalesce(thumbnail_url, $6),
+                        thumbnail_url = CASE
+                            WHEN $10 AND $6 IS NOT NULL AND (
+                                thumbnail_url = ''
+                                OR (thumbnail_url ~* '^https://[^/]+\.(cdninstagram\.com|fbcdn\.net)/'
+                                    AND (strpos(thumbnail_url, '&amp;') > 0 OR title LIKE '%Instagram photos and videos'))
+                            ) THEN $6
+                            ELSE coalesce(thumbnail_url, $6)
+                        END,
                         favicon_url = coalesce(favicon_url, $7),
                         site_name = coalesce(site_name, $8),
                         metadata_status = 'COMPLETED',
@@ -127,6 +134,7 @@ impl WorkerProcessor {
                 .bind(meta.favicon_url)
                 .bind(meta.site_name)
                 .bind(attempt)
+                .bind(is_instagram_post(&job.url))
                 .execute(&self.pool)
                 .await
             }

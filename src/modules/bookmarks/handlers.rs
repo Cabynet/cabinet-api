@@ -274,7 +274,7 @@ pub async fn sign_proxy_urls_handler(
             .await?;
         sqlx::query_scalar(
             r#"
-            SELECT DISTINCT u FROM bookmarks b, unnest(ARRAY[b.thumbnail_url, b.favicon_url, b.raw_url]) u
+            SELECT DISTINCT u FROM bookmarks b, unnest(ARRAY[CASE WHEN b.item_type = 'LINK' THEN replace(b.thumbnail_url, '&amp;', '&') ELSE b.thumbnail_url END, CASE WHEN b.item_type = 'LINK' THEN replace(b.favicon_url, '&amp;', '&') ELSE b.favicon_url END, b.raw_url]) u
             WHERE b.folder_id = $1 AND b.user_id = $2 AND b.deleted_at IS NULL AND u = ANY($3)
             "#,
         )
@@ -349,7 +349,7 @@ fn proxy_failure(status: StatusCode) -> Response {
 }
 
 async fn proxy_media_response(mut resp: reqwest::Response) -> Response {
-    const MAX_BYTES: usize = 25 * 1024 * 1024;
+    const MAX_BYTES: usize = crate::modules::media::service::MAX_UPLOAD_BYTES;
     if !resp.status().is_success() {
         return proxy_failure(resp.status());
     }
@@ -473,8 +473,12 @@ mod proxy_filter_tests {
     }
 
     #[tokio::test]
-    async fn oversized_bodies_are_rejected() {
-        let resp = proxy_media_response(upstream("image/png", vec![0u8; 26 * 1024 * 1024])).await;
+    async fn media_upload_limit_is_also_the_proxy_limit() {
+        let limit = crate::modules::media::service::MAX_UPLOAD_BYTES;
+        let resp = proxy_media_response(upstream("application/pdf", vec![0u8; limit])).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let resp = proxy_media_response(upstream("application/pdf", vec![0u8; limit + 1])).await;
         assert_eq!(resp.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        assert_eq!(resp.headers()[header::CACHE_CONTROL], "no-store");
     }
 }
