@@ -143,7 +143,9 @@ impl NotesService {
                 last_note_save_id = $5,
                 updated_at = NOW()
             WHERE id = $1 AND user_id = $2 AND note_revision = $6 AND deleted_at IS NULL
-              AND (user_id=$10 OR EXISTS(SELECT 1 FROM folder_members m WHERE m.folder_id=bookmarks.folder_id AND m.user_id=$10 AND m.role='EDITOR'))
+              AND (user_id=$10
+                OR EXISTS(SELECT 1 FROM folders f WHERE f.id=bookmarks.folder_id AND f.user_id=$10)
+                OR EXISTS(SELECT 1 FROM folder_members m WHERE m.folder_id=bookmarks.folder_id AND m.user_id=$10 AND m.role='EDITOR'))
             RETURNING id, note_revision, last_note_save_id, note_document, notes_plain, updated_at
             "#,
         )
