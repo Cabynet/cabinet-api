@@ -511,6 +511,7 @@ impl BookmarksService {
             || jsonb_build_object(
                 'access', CASE
                     WHEN b.user_id = $2 THEN 'owner'
+                    WHEN EXISTS (SELECT 1 FROM folders f WHERE f.id = b.folder_id AND f.user_id = $2) THEN 'editor'
                     WHEN EXISTS (SELECT 1 FROM folder_members m WHERE m.folder_id = b.folder_id AND m.user_id = $2 AND m.role = 'EDITOR') THEN 'editor'
                     ELSE 'viewer'
                 END,
@@ -599,7 +600,7 @@ impl BookmarksService {
                 || jsonb_build_object(
                     'access', CASE
                         WHEN b.user_id = $2 THEN 'owner'
-                        WHEN m.role = 'EDITOR' THEN 'editor'
+                        WHEN m.role = 'EDITOR' OR EXISTS (SELECT 1 FROM folders f WHERE f.id = b.folder_id AND f.user_id = $2) THEN 'editor'
                         ELSE 'viewer'
                     END,
                     'tags', coalesce(
@@ -722,7 +723,9 @@ impl BookmarksService {
             WHERE id = $1
               AND user_id = $2
               AND deleted_at IS NULL
-              AND (user_id = $17 OR EXISTS (SELECT 1 FROM folder_members m WHERE m.folder_id = bookmarks.folder_id AND m.user_id = $17 AND m.role = 'EDITOR'))
+              AND (user_id = $17
+                OR EXISTS (SELECT 1 FROM folders f WHERE f.id = bookmarks.folder_id AND f.user_id = $17)
+                OR EXISTS (SELECT 1 FROM folder_members m WHERE m.folder_id = bookmarks.folder_id AND m.user_id = $17 AND m.role = 'EDITOR'))
             "#,
         )
         .bind(id)
@@ -778,7 +781,9 @@ impl BookmarksService {
             WHERE id = $1
               AND user_id = $2
               AND deleted_at IS NULL
-              AND (user_id = $3 OR EXISTS (SELECT 1 FROM folder_members m WHERE m.folder_id = bookmarks.folder_id AND m.user_id = $3 AND m.role = 'EDITOR'))
+              AND (user_id = $3
+                OR EXISTS (SELECT 1 FROM folders f WHERE f.id = bookmarks.folder_id AND f.user_id = $3)
+                OR EXISTS (SELECT 1 FROM folder_members m WHERE m.folder_id = bookmarks.folder_id AND m.user_id = $3 AND m.role = 'EDITOR'))
             "#,
         )
         .bind(id)

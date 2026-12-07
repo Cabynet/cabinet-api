@@ -173,18 +173,26 @@ pub async fn restore(
     CurrentUser(user): CurrentUser,
     Path(id): Path<Uuid>,
 ) -> Result<Json<crate::modules::responses::AffectedResponse>, AppError> {
-    bulk(
-        State(pool),
-        CurrentUser(user),
-        Path("restore".into()),
-        Json(BulkRequest {
-            ids: vec![id],
-            folder_id: None,
-            is_archived: None,
-            tags: None,
-        }),
+    let affected = sqlx::query(
+        r#"
+        UPDATE bookmarks b
+        SET deleted_at = NULL, updated_at = now()
+        WHERE b.id = $1
+          AND (b.user_id = $2 OR (
+            b.deleted_at IS NOT NULL
+            AND EXISTS (SELECT 1 FROM folders f WHERE f.id = b.folder_id AND f.user_id = $2)
+          ))
+        "#,
     )
-    .await
+    .bind(id)
+    .bind(user.id)
+    .execute(&pool)
+    .await?
+    .rows_affected();
+    if affected == 0 {
+        return Err(AppError::NotFound("Some items are no longer available".into()));
+    }
+    Ok(Json(AffectedResponse { affected }))
 }
 
 #[utoipa::path(
