@@ -154,7 +154,17 @@ async fn test_duplicates_detection_cleanup_and_health_check() {
     let dups_report_after: DuplicateReportResponse = serde_json::from_slice(&dups_bytes_after).unwrap();
     assert_eq!(dups_report_after.total_duplicate_groups, 0);
 
-    // 6. Test Link Health Checker on the active bookmark
+    // 6. Use an address the SSRF guard rejects before connecting. An external
+    // example.com request can be unavailable and legitimately return UNKNOWN.
+    let blocked_url = "http://127.0.0.1:9/blocked-health-check";
+    let (status, _) = common::call(
+        &app, "PATCH", &format!("/v1/bookmarks/{}", created_ids[0]),
+        Some(&auth_header), Some(serde_json::json!({"url": blocked_url})),
+    ).await;
+    assert_eq!(status, StatusCode::OK);
+    // A failed recheck must clear a previously successful response code.
+    sqlx::query("UPDATE bookmarks SET link_health = 'OK', http_status_code = 200 WHERE id = $1")
+        .bind(created_ids[0]).execute(&pool).await.unwrap();
     let check_req = Request::builder()
         .method("POST")
         .uri(format!("/v1/bookmarks/{}/check-link", created_ids[0]))
@@ -168,11 +178,13 @@ async fn test_duplicates_detection_cleanup_and_health_check() {
     let check_data: LinkHealthCheckResponse = serde_json::from_slice(&check_bytes).unwrap();
 
     assert_eq!(check_data.id, created_ids[0]);
-    assert!(check_data.link_health == "OK" || check_data.link_health == "REDIRECT" || check_data.link_health == "BROKEN");
+    assert_eq!(check_data.url.as_deref(), Some(blocked_url));
+    assert_eq!(check_data.link_health, "UNKNOWN");
+    assert_eq!(check_data.http_status_code, None);
 
     // Verify DB columns link_health and last_checked_at were updated
-    let health_db: (String, Option<chrono::DateTime<chrono::Utc>>) = sqlx::query_as(
-        "SELECT link_health, last_checked_at FROM bookmarks WHERE id = $1",
+    let health_db: (String, Option<chrono::DateTime<chrono::Utc>>, Option<i16>) = sqlx::query_as(
+        "SELECT link_health, last_checked_at, http_status_code FROM bookmarks WHERE id = $1",
     )
     .bind(created_ids[0])
     .fetch_one(&pool)
@@ -181,4 +193,16 @@ async fn test_duplicates_detection_cleanup_and_health_check() {
 
     assert_eq!(health_db.0, check_data.link_health);
     assert!(health_db.1.is_some());
+    assert_eq!(health_db.2, None);
+
+    // Items without a URL are OK and require no HTTP request.
+    let (status, note) = common::call(&app, "POST", "/v1/bookmarks", Some(&auth_header),
+        Some(serde_json::json!({"type":"NOTE", "title":"No URL health check"}))).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, health) = common::call(&app, "POST",
+        &format!("/v1/bookmarks/{}/check-link", note["id"].as_str().unwrap()),
+        Some(&auth_header), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(health["linkHealth"], "OK");
+    assert!(health["httpStatusCode"].is_null());
 }
