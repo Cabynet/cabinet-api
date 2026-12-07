@@ -4,6 +4,27 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 use validator::Validate;
 
+/// All bookmark writers use the same character limit, including note autosaves.
+pub fn validate_title(title: &str) -> Result<(), crate::errors::AppError> {
+    if title.chars().count() > 2000 {
+        return Err(crate::errors::AppError::BadRequest("Title is too long".into()));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod title_tests {
+    use super::validate_title;
+
+    #[test]
+    fn title_limit_counts_characters_and_accepts_the_boundary() {
+        assert!(validate_title(&"x".repeat(2000)).is_ok());
+        assert!(validate_title(&"x".repeat(2001)).is_err());
+        assert!(validate_title(&"猫".repeat(2000)).is_ok());
+        assert!(validate_title(&"猫".repeat(2001)).is_err());
+    }
+}
+
 // camelCase is canonical; the snake_case aliases keep older clients working.
 #[derive(Debug, Default, Serialize, Deserialize, Validate, Clone, ToSchema)]
 #[serde(rename_all = "camelCase")]

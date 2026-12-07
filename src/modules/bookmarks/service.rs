@@ -239,9 +239,7 @@ impl BookmarksService {
             .or(norm.as_ref().map(|n| n.domain.as_str()))
             .unwrap_or("Untitled");
 
-        if title.chars().count() > 2000 {
-            return Err(AppError::BadRequest("Title is too long".into()));
-        }
+        super::dto::validate_title(title)?;
 
         let user_edited_title = req
             .title
@@ -633,6 +631,9 @@ impl BookmarksService {
         id: Uuid,
         req: UpdateBookmarkRequest,
     ) -> Result<BookmarkListItem, AppError> {
+        if let Some(title) = req.title.as_deref() {
+            super::dto::validate_title(title)?;
+        }
         let item = self.get_bookmark(user, id).await?;
         if item.access == "viewer" {
             return Err(AppError::Forbidden("This item is read-only".into()));
