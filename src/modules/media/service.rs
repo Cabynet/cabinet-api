@@ -15,21 +15,23 @@ pub async fn purge_trashed(
     user_id: Uuid,
     only: Option<Vec<Uuid>>,
 ) -> Result<(u64, Vec<String>), AppError> {
-    // Assets are linked through media_assets.bookmark_id (set when the bookmark is created). Another
-    // user's copied bookmark points at the same URL without an asset row, so it still protects the object.
-    let assets: Vec<(Uuid, String, i64)> = sqlx::query_as(
+    // The original bookmark may already be gone (the FK clears bookmark_id), so also
+    // find assets through the URLs being purged. Copies, including other users' copies
+    // and items still in Trash, protect the object until their final reference is purged.
+    // Lock candidates before deleting bookmarks. Concurrent purges of different
+    // copies serialize here, then each checks references again after its deletion.
+    let asset_ids: Vec<Uuid> = sqlx::query_scalar(
         r#"
         WITH purged AS (
-            SELECT id FROM bookmarks
+            SELECT id, raw_url FROM bookmarks
             WHERE user_id = $1 AND deleted_at IS NOT NULL AND ($2::uuid[] IS NULL OR id = ANY($2))
         )
-        SELECT m.id, m.object_key, m.size_bytes FROM media_assets m
-        WHERE m.user_id = $1 AND m.status = 'READY'
-          AND m.bookmark_id IN (SELECT id FROM purged)
-          AND NOT EXISTS (
-            SELECT 1 FROM bookmarks o
-            WHERE right(o.raw_url, length(m.object_key)) = m.object_key
-              AND o.id NOT IN (SELECT id FROM purged))
+        SELECT m.id FROM media_assets m
+        WHERE m.status = 'READY'
+          AND (m.bookmark_id IN (SELECT id FROM purged)
+            OR EXISTS (SELECT 1 FROM purged p WHERE right(p.raw_url, length(m.object_key)) = m.object_key))
+        ORDER BY m.id
+        FOR UPDATE OF m
         "#,
     )
     .bind(user_id)
@@ -46,17 +48,29 @@ pub async fn purge_trashed(
     .await?
     .rows_affected();
 
-    if !assets.is_empty() {
-        let ids: Vec<Uuid> = assets.iter().map(|a| a.0).collect();
-        let freed: i64 = assets.iter().map(|a| a.2).sum();
-        sqlx::query("DELETE FROM media_assets WHERE id = ANY($1)").bind(&ids).execute(&mut **tx).await?;
-        sqlx::query("UPDATE users SET storage_used_bytes = GREATEST(storage_used_bytes - $2, 0), updated_at = NOW() WHERE id = $1")
-            .bind(user_id)
-            .bind(freed)
-            .execute(&mut **tx)
-            .await?;
-    }
-    Ok((deleted, assets.into_iter().map(|a| a.1).collect()))
+    let keys = if !asset_ids.is_empty() {
+        // A different user's copy may be the final reference: credit the uploader,
+        // rather than the account deleting that copy, within the same transaction.
+        sqlx::query_scalar::<_, String>(r#"
+            WITH released AS (
+                DELETE FROM media_assets m WHERE m.id = ANY($1)
+                  AND NOT EXISTS (SELECT 1 FROM bookmarks b WHERE right(b.raw_url, length(m.object_key)) = m.object_key)
+                RETURNING user_id, size_bytes, object_key
+            ), freed AS (
+                SELECT user_id, sum(size_bytes)::bigint AS bytes FROM released GROUP BY user_id
+            ), credited AS (
+                UPDATE users u SET storage_used_bytes = GREATEST(u.storage_used_bytes - freed.bytes, 0), updated_at = NOW()
+                FROM freed WHERE u.id = freed.user_id RETURNING u.id
+            )
+            SELECT object_key FROM released
+            "#)
+            .bind(&asset_ids)
+            .fetch_all(&mut **tx)
+            .await?
+    } else {
+        Vec::new()
+    };
+    Ok((deleted, keys))
 }
 
 /// Best-effort R2 cleanup after the database commit; failures only leave an orphaned object.

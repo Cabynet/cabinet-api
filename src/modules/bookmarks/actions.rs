@@ -82,7 +82,7 @@ pub async fn bulk(
         return Err(AppError::NotFound("Some items are no longer available".into()));
     }
 
-    match action.as_str() {
+    let affected = match action.as_str() {
         "trash" => {
             sqlx::query(
                 "UPDATE bookmarks SET deleted_at = now(), updated_at = now() WHERE id = ANY($1) AND user_id = $2",
@@ -90,7 +90,8 @@ pub async fn bulk(
             .bind(&ids)
             .bind(user.id)
             .execute(&mut *tx)
-            .await?;
+            .await?
+            .rows_affected()
         }
         "restore" => {
             sqlx::query(
@@ -99,7 +100,8 @@ pub async fn bulk(
             .bind(&ids)
             .bind(user.id)
             .execute(&mut *tx)
-            .await?;
+            .await?
+            .rows_affected()
         }
         "permanent-delete" => {
             let count: i64 = sqlx::query_scalar(
@@ -116,8 +118,9 @@ pub async fn bulk(
                 ));
             }
 
-            let (_, keys) = crate::modules::media::service::purge_trashed(&mut tx, user.id, Some(ids.clone())).await?;
+            let (deleted, keys) = crate::modules::media::service::purge_trashed(&mut tx, user.id, Some(ids.clone())).await?;
             purged_keys = keys;
+            deleted
         }
         "archive" => {
             let is_archived = req
@@ -131,7 +134,8 @@ pub async fn bulk(
             .bind(user.id)
             .bind(is_archived)
             .execute(&mut *tx)
-            .await?;
+            .await?
+            .rows_affected()
         }
         "move" => {
             sqlx::query(
@@ -141,20 +145,22 @@ pub async fn bulk(
             .bind(user.id)
             .bind(req.folder_id)
             .execute(&mut *tx)
-            .await?;
+            .await?
+            .rows_affected()
         }
         "tags" => {
             let names = req
                 .tags
                 .ok_or_else(|| AppError::BadRequest("tags are required".into()))?;
             BookmarksService::add_tags_bulk(&mut tx, user.id, &ids, &names).await?;
+            ids.len() as u64
         }
         _ => return Err(AppError::NotFound("Unknown bulk action".into())),
-    }
+    };
 
     tx.commit().await?;
     crate::modules::media::service::delete_objects(purged_keys).await;
-    Ok(Json(AffectedResponse { affected: ids.len() as u64 }))
+    Ok(Json(AffectedResponse { affected }))
 }
 
 #[utoipa::path(
@@ -370,7 +376,7 @@ pub async fn save_drawing(
                 return Err(AppError::NotFound("Drawing not found".into()));
             };
             if req.folder_id != Some(folder)
-                || crate::modules::folders::collaboration::access(&pool, user.id, folder).await? != "EDITOR"
+                || !matches!(crate::modules::folders::collaboration::access(&pool, user.id, folder).await?.as_str(), "OWNER" | "EDITOR")
             {
                 return Err(AppError::Forbidden("This drawing is read-only".into()));
             }
@@ -391,7 +397,9 @@ pub async fn save_drawing(
         WHERE bookmarks.user_id = $2
           AND bookmarks.item_type = 'DRAWING'
           AND bookmarks.deleted_at IS NULL
-          AND (bookmarks.user_id = $7 OR EXISTS (SELECT 1 FROM folder_members m WHERE m.folder_id = bookmarks.folder_id AND m.user_id = $7 AND m.role = 'EDITOR'))
+          AND (bookmarks.user_id = $7
+            OR EXISTS (SELECT 1 FROM folders f WHERE f.id = bookmarks.folder_id AND f.user_id = $7)
+            OR EXISTS (SELECT 1 FROM folder_members m WHERE m.folder_id = bookmarks.folder_id AND m.user_id = $7 AND m.role = 'EDITOR'))
         "#,
     )
     .bind(id)
