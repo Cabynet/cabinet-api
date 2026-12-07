@@ -341,6 +341,9 @@ pub async fn save_drawing(
     Path(id): Path<Uuid>,
     Json(req): Json<DrawingRequest>,
 ) -> Result<Json<crate::modules::responses::IdResponse>, AppError> {
+    if let Some(title) = req.title.as_deref() {
+        super::dto::validate_title(title)?;
+    }
     BookmarksService::new(pool.clone(), None)
         .check_folder(user.id, req.folder_id)
         .await?;

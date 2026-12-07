@@ -71,12 +71,15 @@ impl TagsService {
 
         let tag_id = Uuid::now_v7();
 
-        let row = sqlx::query_as::<_, (Uuid, String, String, DateTime<Utc>)>(
+        let row = sqlx::query_as::<_, (Uuid, String, String, DateTime<Utc>, i64)>(
             r#"
             INSERT INTO tags (id, user_id, name, slug, created_at)
             VALUES ($1, $2, $3, $4, NOW())
             ON CONFLICT (user_id, slug) DO UPDATE SET name = EXCLUDED.name
-            RETURNING id, name, slug, created_at
+            RETURNING id, name, slug, created_at,
+                (SELECT COUNT(*) FROM bookmark_tags bt
+                 JOIN bookmarks b ON b.id = bt.bookmark_id
+                 WHERE bt.tag_id = tags.id AND b.user_id = $2 AND b.deleted_at IS NULL)
             "#,
         )
         .bind(tag_id)
@@ -90,7 +93,7 @@ impl TagsService {
             id: row.0,
             name: row.1,
             slug: row.2,
-            bookmark_count: 0,
+            bookmark_count: row.4,
             created_at: row.3,
         })
     }

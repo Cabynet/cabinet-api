@@ -55,6 +55,9 @@ impl NotesService {
         bookmark_id: Uuid,
         req: UpdateNoteRequest,
     ) -> Result<NoteResponse, AppError> {
+        if let Some(title) = req.title.as_deref() {
+            crate::modules::bookmarks::dto::validate_title(title)?;
+        }
         let bookmarks = crate::modules::bookmarks::service::BookmarksService::new(self.pool.clone(), None);
         bookmarks.check_folder(user_id, req.folder_id).await?;
         let actor = user_id;

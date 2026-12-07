@@ -12,6 +12,27 @@ pub struct FoldersService {
     pub pool: PgPool,
 }
 
+fn normalize_folder_name(name: &str) -> Result<String, AppError> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(AppError::BadRequest("Folder name is required".into()));
+    }
+    Ok(name.to_owned())
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::normalize_folder_name;
+
+    #[test]
+    fn names_are_trimmed_and_whitespace_only_names_are_rejected() {
+        assert_eq!(normalize_folder_name("  Design  ").unwrap(), "Design");
+        for name in ["", "   ", "\t\n", "\u{2003}"] {
+            assert!(normalize_folder_name(name).is_err());
+        }
+    }
+}
+
 impl FoldersService {
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
@@ -53,10 +74,7 @@ impl FoldersService {
         req: CreateFolderRequest,
     ) -> Result<FolderDto, AppError> {
         let folder_id = Uuid::now_v7();
-        let name = req.name.trim().to_string();
-        if name.is_empty() {
-            return Err(AppError::BadRequest("Folder name is required".into()));
-        }
+        let name = normalize_folder_name(&req.name)?;
 
         if let Some(parent_id) = req.parent_id {
             let parent_exists: i64 = sqlx::query_scalar(
@@ -129,6 +147,7 @@ impl FoldersService {
         folder_id: Uuid,
         req: UpdateFolderRequest,
     ) -> Result<FolderDto, AppError> {
+        let name = req.name.as_deref().map(normalize_folder_name).transpose()?;
         let description = req.description.map(|d| d.filter(|d| !d.is_empty()));
         if description.as_ref().is_some_and(|d| d.as_ref().is_some_and(|d| d.chars().count() > 500)) {
             return Err(AppError::BadRequest("Description must not exceed 500 characters".into()));
@@ -185,7 +204,7 @@ impl FoldersService {
         )
         .bind(folder_id)
         .bind(user_id)
-        .bind(req.name)
+        .bind(name)
         .bind(description.clone().flatten())
         .bind(req.parent_id.flatten())
         .bind(req.position)
