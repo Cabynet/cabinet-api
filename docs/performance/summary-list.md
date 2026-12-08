@@ -45,8 +45,13 @@ cargo test --locked --test summary_performance_test \
   benchmark_large_document_summaries -- --ignored --nocapture --test-threads=1
 ```
 
-Run the same committed benchmark on main and on this branch, excluding test
-fixture creation from measurements. It emits `BENCHMARK` JSON records with
+For the baseline, check out `b304961` in a separate worktree and copy
+`tests/summary_performance_test.rs` from this branch into its `tests/` directory;
+the benchmark was introduced by this PR and is absent from that baseline.
+Run the same benchmark in both worktrees, excluding test fixture creation
+from measurements. Use separate Cargo target directories (or force a package
+rebuild after switching worktrees) to avoid reusing a stale library build.
+It emits `BENCHMARK` JSON records with
 the dataset size, document size, median, p95 and serialized response size.
 The benchmark is ignored by default to keep normal tests fast and stable.
 
@@ -57,5 +62,10 @@ the full-item read after applying only the existing summary truncation.
 It covers links, notes, drawings and files; extracted versus user-edited
 HTML entities; Unicode preview length; private tags; viewer access; and
 multi-page title cursors with stable totals and no missing/duplicate ids.
+An additional full-list comparison checks all supported sort names, equal
+sort keys, the pinned-to-unpinned page boundary, null documents/previews,
+archive and trash. It compares the complete response, including opaque
+cursors, totals and `hasMore`, with only summary document removal/truncation
+applied to the full response.
 
 No schema migration, dependency change or cache is introduced.

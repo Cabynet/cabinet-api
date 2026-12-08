@@ -133,6 +133,95 @@ async fn summaries_preserve_metadata_normalization_shared_access_and_cursor_pagi
     }
 }
 
+#[tokio::test]
+async fn summaries_match_full_list_cursors_for_ties_pins_archive_and_trash() {
+    let pool = create_db_pool(&common::config()).await.unwrap();
+    let app = Router::new()
+        .nest("/v1/auth", modules::auth::handlers::router())
+        .with_state(pool.clone());
+    let token = common::register(&app, "SummaryCursors").await;
+    let (_, me) = common::call(&app, "GET", "/v1/auth/me", Some(&token), None).await;
+    let user = Uuid::parse_str(me["id"].as_str().unwrap()).unwrap();
+    // Equal titles/timestamps/positions exercise the id tie-breaker. Two pinned
+    // rows fill the first page, so the next cursor crosses the pinned boundary.
+    sqlx::query(
+        r#"
+        INSERT INTO bookmarks (
+            id,user_id,item_type,title,is_pinned,is_archived,deleted_at,
+            position,created_at,updated_at,note_document,notes_plain
+        )
+        SELECT gen_random_uuid(), $1, 'NOTE', 'Summary tie', n <= 2, n = 6,
+            CASE WHEN n = 7 THEN now() END, -1,
+            '2026-01-01T00:00:00Z'::timestamptz, '2026-01-01T00:00:00Z'::timestamptz,
+            CASE WHEN n % 2 = 0 THEN '{"type":"doc"}'::jsonb END,
+            CASE WHEN n % 2 = 0 THEN repeat('猫', 1100) END
+        FROM generate_series(1,7) n
+    "#,
+    )
+    .bind(user)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let service = BookmarksService::new(pool, None);
+    for (archived, trash, count) in [(false, false, 5), (true, false, 1), (false, true, 1)] {
+        for sort in [
+            "custom",
+            "title",
+            "title-asc",
+            "domain",
+            "oldest",
+            "created-asc",
+            "updated",
+            "updated-desc",
+            "newest",
+            "created-desc",
+            "relevance",
+        ] {
+            let mut cursor = None;
+            let mut seen = Vec::new();
+            loop {
+                let query = |summary| ListBookmarksQuery {
+                    summary: Some(summary),
+                    sort: Some(sort.into()),
+                    search: Some("Summary".into()),
+                    is_archived: Some(archived),
+                    trash: Some(trash),
+                    limit: Some(2),
+                    cursor: cursor.clone(),
+                    ..Default::default()
+                };
+                let mut expected = service.list_bookmarks(user, query(false)).await.unwrap();
+                let actual = service.list_bookmarks(user, query(true)).await.unwrap();
+                for item in &mut expected.items {
+                    item.note_document = None;
+                    item.drawing = None;
+                    item.notes_plain = item
+                        .notes_plain
+                        .take()
+                        .map(|s| s.chars().take(1000).collect());
+                }
+                // Includes the opaque cursor, total, hasMore and every item field.
+                assert_eq!(
+                    serde_json::to_value(&actual).unwrap(),
+                    serde_json::to_value(expected).unwrap(),
+                    "sort={sort}, archived={archived}, trash={trash}"
+                );
+                assert_eq!(actual.total_count, count);
+                for item in actual.items {
+                    assert!(!seen.contains(&item.id), "cursor repeated an item");
+                    seen.push(item.id);
+                }
+                assert!(seen.len() <= count as usize);
+                if !actual.has_more {
+                    break;
+                }
+                cursor = Some(actual.next_cursor.expect("non-final page needs a cursor"));
+            }
+            assert_eq!(seen.len(), count as usize);
+        }
+    }
+}
+
 /// Opt-in measurement, not a timing assertion: run with an isolated test database.
 #[tokio::test]
 #[ignore = "benchmark: seeds large synthetic documents; run explicitly with --ignored --nocapture"]
