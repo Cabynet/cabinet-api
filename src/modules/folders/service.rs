@@ -7,6 +7,13 @@ use uuid::Uuid;
 use super::dto::{CreateFolderRequest, FolderDto, UpdateFolderRequest};
 use crate::errors::AppError;
 
+fn validate_color(color: Option<&str>) -> Result<(), AppError> {
+    if color.is_some_and(|value| value.len() != 7 || !value.starts_with('#') || !value[1..].bytes().all(|b| b.is_ascii_hexdigit())) {
+        return Err(AppError::BadRequest("Folder color must be a six-digit hex value".into()));
+    }
+    Ok(())
+}
+
 #[derive(Clone)]
 pub struct FoldersService {
     pub pool: PgPool,
@@ -73,6 +80,7 @@ impl FoldersService {
         user_id: Uuid,
         req: CreateFolderRequest,
     ) -> Result<FolderDto, AppError> {
+        validate_color(req.color.as_deref())?;
         let folder_id = Uuid::now_v7();
         let name = normalize_folder_name(&req.name)?;
 
@@ -109,12 +117,13 @@ impl FoldersService {
                 i32,
                 chrono::DateTime<Utc>,
                 chrono::DateTime<Utc>,
+                Option<String>,
             ),
         >(
             r#"
-            INSERT INTO folders (id, user_id, parent_id, name, description, position, created_at, updated_at)
-            VALUES ($1, $2, $3, $4, $5, $6, NOW(), NOW())
-            RETURNING id, name, description, parent_id, position, created_at, updated_at
+            INSERT INTO folders (id, user_id, parent_id, name, description, position, color, created_at, updated_at)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), NOW())
+            RETURNING id, name, description, parent_id, position, created_at, updated_at, color
             "#,
         )
         .bind(folder_id)
@@ -123,6 +132,7 @@ impl FoldersService {
         .bind(&name)
         .bind(req.description)
         .bind(next_position)
+        .bind(req.color)
         .fetch_one(&self.pool)
         .await?;
 
@@ -130,6 +140,7 @@ impl FoldersService {
             id: row.0,
             name: row.1,
             description: row.2,
+            color: row.7,
             parent_id: row.3,
             position: row.4,
             access: "OWNER".into(),
@@ -149,6 +160,8 @@ impl FoldersService {
     ) -> Result<FolderDto, AppError> {
         let name = req.name.as_deref().map(normalize_folder_name).transpose()?;
         let description = req.description.map(|d| d.filter(|d| !d.is_empty()));
+        let color = req.color;
+        validate_color(color.as_ref().and_then(|value| value.as_deref()))?;
         if description.as_ref().is_some_and(|d| d.as_ref().is_some_and(|d| d.chars().count() > 500)) {
             return Err(AppError::BadRequest("Description must not exceed 500 characters".into()));
         }
@@ -188,6 +201,7 @@ impl FoldersService {
                 Option<Vec<u8>>,
                 chrono::DateTime<Utc>,
                 chrono::DateTime<Utc>,
+                Option<String>,
             ),
         >(
             r#"
@@ -197,9 +211,10 @@ impl FoldersService {
                 description = CASE WHEN $7 THEN $4 ELSE description END,
                 parent_id = CASE WHEN $8 THEN $5 ELSE parent_id END,
                 position = COALESCE($6, position),
+                color = CASE WHEN $9 THEN $10 ELSE color END,
                 updated_at = NOW()
             WHERE id = $1 AND user_id = $2
-            RETURNING id, name, description, parent_id, position, share_token_hash, created_at, updated_at
+            RETURNING id, name, description, parent_id, position, share_token_hash, created_at, updated_at, color
             "#,
         )
         .bind(folder_id)
@@ -210,6 +225,8 @@ impl FoldersService {
         .bind(req.position)
         .bind(description.is_some())
         .bind(req.parent_id.is_some())
+        .bind(color.is_some())
+        .bind(color.flatten())
         .fetch_optional(&self.pool)
         .await?
         .ok_or_else(|| AppError::NotFound("Folder not found".to_string()))?;
@@ -218,6 +235,7 @@ impl FoldersService {
             id: row.0,
             name: row.1,
             description: row.2,
+            color: row.8,
             parent_id: row.3,
             position: row.4,
             access: "OWNER".into(),
@@ -364,6 +382,7 @@ impl FoldersService {
                 id: row.0,
                 name: row.2,
                 description: row.3,
+                color: None,
                 parent_id: row.4,
                 position: row.5,
                 access: "VIEWER".into(),

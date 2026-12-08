@@ -9,6 +9,7 @@ use validator::Validate;
 pub struct FolderDto {
     pub id: Uuid,
     pub name: String,
+    pub color: Option<String>,
     pub description: Option<String>,
     pub parent_id: Option<Uuid>,
     pub access: String,
@@ -26,6 +27,7 @@ pub struct FolderDto {
 pub struct CreateFolderRequest {
     #[validate(length(min = 1, max = 120, message = "Folder name must be between 1 and 120 characters"))]
     pub name: String,
+    pub color: Option<String>,
     #[validate(length(max = 500, message = "Description must not exceed 500 characters"))]
     pub description: Option<String>,
     #[serde(alias = "parent_id")]
@@ -54,6 +56,10 @@ pub(crate) fn double_option<'de, T: Deserialize<'de>, D: serde::Deserializer<'de
 pub struct UpdateFolderRequest {
     #[validate(length(min = 1, max = 120, message = "Folder name must be between 1 and 120 characters"))]
     pub name: Option<String>,
+    /// Hex color, or null to restore the default.
+    #[serde(default, deserialize_with = "double_option", skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>)]
+    pub color: Option<Option<String>>,
     /// Absent: unchanged. null or empty: clear. Max 500 characters (checked in the service).
     #[serde(default, deserialize_with = "double_option", skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<String>)]
