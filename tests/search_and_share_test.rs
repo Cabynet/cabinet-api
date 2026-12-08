@@ -144,6 +144,7 @@ async fn test_postgres_search_and_public_folder_share() {
         .body(Body::from(
             serde_json::to_vec(&CreateFolderRequest {
                 name: "Public Resources".to_string(),
+                color: None,
                 description: Some("Curated public links".to_string()),
                 parent_id: None,
             })

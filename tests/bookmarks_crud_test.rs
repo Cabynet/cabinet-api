@@ -69,6 +69,7 @@ async fn test_bookmarks_folders_tags_crud_and_cursor_pagination() {
         .body(Body::from(
             serde_json::to_vec(&CreateFolderRequest {
                 name: "Tech".to_string(),
+                color: None,
                 description: Some("Tech articles".to_string()),
                 parent_id: None,
             })
@@ -89,6 +90,7 @@ async fn test_bookmarks_folders_tags_crud_and_cursor_pagination() {
         .body(Body::from(
             serde_json::to_vec(&CreateFolderRequest {
                 name: "Rust".to_string(),
+                color: None,
                 description: Some("Rust lang folder".to_string()),
                 parent_id: Some(parent_folder.id),
             })

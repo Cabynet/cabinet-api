@@ -124,6 +124,7 @@ async fn test_complete_e2e_lifecycle_smoke_test() {
         .body(Body::from(
             serde_json::to_vec(&CreateFolderRequest {
                 name: "Infrastructure Engineering".to_string(),
+                color: None,
                 description: Some("Engineering articles and notes".to_string()),
                 parent_id: None,
             })
