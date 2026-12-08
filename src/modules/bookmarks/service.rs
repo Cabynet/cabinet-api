@@ -499,8 +499,25 @@ impl BookmarksService {
 
         qb.push(") SELECT ");
         if q.summary.unwrap_or(false) {
-            // Summaries skip the heavy note/drawing documents; notes_plain keeps a text preview.
-            qb.push("(to_jsonb(b) - 'drawing' - 'note_document' - 'search_vector' - 'url_hash') || jsonb_build_object('notes_plain', left(b.notes_plain, 1000), 'drawing', null)");
+            // Build only the summary fields. to_jsonb(b) would detoast and serialize
+            // full note/drawing documents and note text before discarding them.
+            // Keep metadata aligned with BookmarkListItem; sort_key and edit flags
+            // are also needed internally for cursors and metadata normalization.
+            qb.push(r#"jsonb_build_object(
+                'id', b.id, 'user_id', b.user_id, 'item_type', b.item_type,
+                'raw_url', b.raw_url, 'normalized_domain', b.normalized_domain,
+                'title', b.title, 'description', b.description, 'site_name', b.site_name,
+                'thumbnail_url', b.thumbnail_url, 'favicon_url', b.favicon_url,
+                'content_type', b.content_type, 'is_pinned', b.is_pinned,
+                'is_favorite', b.is_favorite, 'is_archived', b.is_archived,
+                'folder_id', b.folder_id, 'metadata_status', b.metadata_status,
+                'metadata_error', b.metadata_error, 'note_revision', b.note_revision,
+                'notes_plain', left(b.notes_plain, 1000), 'note_document', null, 'drawing', null,
+                'position', b.position, 'created_at', b.created_at,
+                'updated_at', b.updated_at, 'deleted_at', b.deleted_at,
+                'sort_key', b.sort_key, 'user_edited_title', b.user_edited_title,
+                'user_edited_desc', b.user_edited_desc
+            )"#);
         } else {
             qb.push("to_jsonb(b) - 'search_vector' - 'url_hash'");
         }
